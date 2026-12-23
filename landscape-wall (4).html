@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <title>風景照片牆</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="十二張風景攝影，點選下方小圖即可放大欣賞。">
+
+    <!-- Bootstrap 5（樣式＋元件 JS） -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- Bootstrap Icons -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <!-- jQuery -->
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
+    <!-- 字體：標題用思源宋體，內文用思源黑體 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700&family=Noto+Sans+TC:wght@400;500&display=swap" rel="stylesheet">
+
+    <style>
+        /* ===== 色彩：森林、苔蘚、地衣、晨霧、餘暉 ===== */
+        :root {
+            --pine: #13231E;        /* 深松綠：底色 */
+            --moss: #2F4A3F;        /* 苔蘚綠：面板、邊框 */
+            --lichen: #A9B8A0;      /* 地衣灰綠：次要文字 */
+            --fog: #EDEBE3;         /* 晨霧白：主要文字 */
+            --ember: #E2B76A;       /* 餘暉金：目前位置、進度 */
+            --frame-radius: 6px;    /* 大照片：近乎直角，像相框 */
+            --thumb-radius: 4px;
+        }
+
+        /* ===== 整頁 ===== */
+        html, body { height: 100%; }
+
+        body {
+            margin: 0;
+            color: var(--fog);
+            background-color: var(--pine);
+            font-family: "Noto Sans TC", system-ui, sans-serif;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+
+        /* 目前照片放大模糊，當成環境光 */
+        .ambient {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            filter: blur(60px) saturate(1.2);
+            transform: scale(1.25);
+            opacity: 0.38;
+            z-index: -2;
+            transition: opacity 0.8s;
+        }
+        /* 環境光上再壓一層松綠，讓文字對比穩定 */
+        .ambient-veil {
+            position: fixed;
+            inset: 0;
+            z-index: -1;
+            background: radial-gradient(ellipse at 40% 35%, rgba(19, 35, 30, 0.35), rgba(19, 35, 30, 0.85) 70%);
+        }
+
+        /* ===== 頁首 ===== */
+        .site-head {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 1rem;
+            padding: 2.2vh 0 1.6vh;
+        }
+        .brand {
+            margin: 0;
+            font-family: "Noto Serif TC", serif;
+            font-weight: 700;
+            font-size: clamp(1.3rem, 2.2vw, 1.7rem);
+            letter-spacing: 0.12em;
+        }
+        .brand small {
+            margin-left: 0.8em;
+            font-family: "Noto Sans TC", sans-serif;
+            font-weight: 400;
+            font-size: 0.85rem;
+            letter-spacing: 0.04em;
+            color: var(--lichen);
+        }
+        .help-btn {
+            color: var(--lichen);
+            background: none;
+            border: 0;
+            font-size: 0.9rem;
+        }
+        .help-btn:hover { color: var(--fog); }
+
+        /* ===== 舞台：大照片＋資訊欄 ===== */
+        .stage {
+            flex: 1;
+            min-height: 0;
+        }
+
+        .frame {
+            position: relative;
+            aspect-ratio: 4 / 3;
+            /* 高度扣掉頁首、小圖列後剩多少，就決定照片能多寬 */
+            width: min(100%, calc((100vh - 230px) * 4 / 3));
+            margin: 0 auto;
+            overflow: hidden;
+            border-radius: var(--frame-radius);
+            background-color: #0E1A16;
+            box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+            touch-action: pan-y;            /* 手機左右滑動換照片，上下仍可捲動 */
+            user-select: none;
+        }
+
+        /* 新舊兩張照片一起緩慢推近 */
+        .frame-zoom {
+            position: absolute;
+            inset: 0;
+            animation: slowZoom 18s ease-in-out infinite alternate;
+        }
+        .photo,
+        .photo-next {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .photo-next { visibility: hidden; }
+
+        @keyframes slowZoom {
+            from { transform: scale(1); }
+            to   { transform: scale(1.08); }
+        }
+
+        /* ===== 轉場效果（沿用原本四種） ===== */
+        .fx-mist, .fx-wipe, .fx-circle, .fx-rise {
+            visibility: visible;
+            animation-duration: 1.2s;
+            animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+            animation-fill-mode: both;
+        }
+        .fx-mist   { animation-name: mist; }
+        .fx-wipe   { animation-name: wipe; }
+        .fx-circle { animation-name: circle; }
+        .fx-rise   { animation-name: riseUp; }
+
+        @keyframes mist {
+            from { opacity: 0; filter: blur(24px); transform: scale(1.12); }
+            to   { opacity: 1; filter: blur(0);    transform: scale(1); }
+        }
+        @keyframes wipe {
+            from { clip-path: inset(0 100% 0 0); }
+            to   { clip-path: inset(0 0 0 0); }
+        }
+        @keyframes circle {
+            from { clip-path: circle(0% at 50% 50%); }
+            to   { clip-path: circle(75% at 50% 50%); }
+        }
+        @keyframes riseUp {
+            from { clip-path: inset(100% 0 0 0); }
+            to   { clip-path: inset(0 0 0 0); }
+        }
+        @keyframes simpleFade {
+            from { opacity: 0; }
+            to   { opacity: 1; }
+        }
+
+        /* 照片下載中：中央小轉圈 */
+        .loading {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            background: rgba(19, 35, 30, 0.25);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+        }
+        .frame.is-loading .loading { opacity: 1; }
+
+        /* 左右箭頭：滑鼠移進照片才出現 */
+        .arrow {
+            position: absolute;
+            top: 50%;
+            width: 52px;
+            height: 52px;
+            margin-top: -26px;
+            display: grid;
+            place-items: center;
+            border: 1px solid rgba(237, 235, 227, 0.35);
+            border-radius: 50%;
+            color: var(--fog);
+            background: rgba(19, 35, 30, 0.45);
+            backdrop-filter: blur(6px);
+            font-size: 1.4rem;
+            opacity: 0;
+            transition: opacity 0.3s, background-color 0.3s, color 0.3s;
+        }
+        .prev-btn { left: 18px; }
+        .next-btn { right: 18px; }
+        .frame:hover .arrow,
+        .arrow:focus-visible { opacity: 1; }
+        .arrow:hover { color: var(--pine); background: var(--fog); }
+
+        /* 自動播放進度條：貼在照片底部 */
+        .progress-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 3px;
+            background: rgba(237, 235, 227, 0.15);
+        }
+        .progress-line span {
+            display: block;
+            height: 100%;
+            width: 100%;
+            background: var(--ember);
+            transform: scaleX(0);
+            transform-origin: left;
+        }
+
+        /* ===== 資訊欄 ===== */
+        .info {
+            display: flex;
+            flex-direction: column;
+            gap: 1.4rem;
+            height: 100%;
+        }
+        .counter {
+            font-family: "Noto Serif TC", serif;
+            font-weight: 500;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+        }
+        .counter .now {
+            font-size: clamp(3.2rem, 5vw, 4.6rem);
+            color: var(--ember);
+        }
+        .counter .total {
+            font-size: 1.1rem;
+            color: var(--lichen);
+            margin-left: 0.3em;
+        }
+        .credit {
+            font-size: 0.95rem;
+            line-height: 1.7;
+            color: var(--lichen);
+            min-height: 3.4em;              /* 作者載入前先保留高度，版面不跳動 */
+        }
+        .credit strong {
+            display: block;
+            font-family: "Noto Serif TC", serif;
+            font-weight: 500;
+            font-size: 1.25rem;
+            color: var(--fog);
+        }
+        .credit a { color: var(--lichen); text-underline-offset: 3px; }
+        .credit a:hover { color: var(--fog); }
+
+        /* 控制按鈕 */
+        .controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.6rem;
+            margin-top: auto;
+        }
+        .ctrl {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5em;
+            padding: 0.65rem 0.5rem;
+            border: 1px solid var(--moss);
+            border-radius: 999px;
+            color: var(--fog);
+            background: rgba(19, 35, 30, 0.55);
+            font-size: 0.92rem;
+            transition: background-color 0.25s, border-color 0.25s, color 0.25s;
+        }
+        .ctrl:hover { border-color: var(--lichen); background: rgba(47, 74, 63, 0.7); color: var(--fog); }
+        .ctrl.is-on { color: var(--pine); background: var(--ember); border-color: var(--ember); }
+        .ctrl.wide { grid-column: 1 / -1; }
+
+        /* ===== 小圖列 ===== */
+        .strip-wrap { padding: 2.2vh 0 2.6vh; }
+        .strip {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 0.7rem;
+        }
+        .thumb {
+            position: relative;
+            padding: 0;
+            border: 0;
+            border-radius: var(--thumb-radius);
+            overflow: hidden;
+            background: #0E1A16;
+            cursor: pointer;
+        }
+        .thumb img {
+            display: block;
+            width: 100%;
+            aspect-ratio: 4 / 3;
+            object-fit: cover;
+            filter: brightness(0.6) saturate(0.8);
+            transition: filter 0.4s, transform 0.6s;
+        }
+        .thumb:hover img { filter: brightness(0.95) saturate(1); transform: scale(1.06); }
+        .thumb.active img { filter: none; }
+
+        /* 目前這張：下方一條金線，而不是整圈外框 */
+        .thumb::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: 3px;
+            background: var(--ember);
+            transform: scaleX(0);
+            transition: transform 0.35s;
+        }
+        .thumb.active::after { transform: scaleX(1); }
+        .thumb:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; }
+
+        /* 鍵盤焦點：所有按鈕一致 */
+        .ctrl:focus-visible,
+        .help-btn:focus-visible { outline: 2px solid var(--ember); outline-offset: 3px; }
+
+        /* ===== 提示訊息（Bootstrap Toast） ===== */
+        .toast {
+            color: var(--fog);
+            background: rgba(19, 35, 30, 0.92);
+            border: 1px solid var(--moss);
+            backdrop-filter: blur(8px);
+        }
+
+        /* ===== 快速鍵說明（Bootstrap Modal） ===== */
+        .modal-content {
+            color: var(--fog);
+            background: var(--pine);
+            border: 1px solid var(--moss);
+        }
+        .modal-title { font-family: "Noto Serif TC", serif; }
+        .keys dt { font-weight: 500; }
+        .keys dd { color: var(--lichen); margin-bottom: 0.8rem; }
+        kbd {
+            color: var(--fog);
+            background: var(--moss);
+            font-family: inherit;
+        }
+
+        /* 全螢幕時照片撐滿 */
+        .frame:fullscreen {
+            width: 100%;
+            height: 100%;
+            aspect-ratio: auto;
+            border-radius: 0;
+        }
+        .frame:fullscreen .photo,
+        .frame:fullscreen .photo-next { object-fit: contain; background: #000; }
+
+        /* 桌機：照片靠左，和下方小圖列對齊 */
+        @media (min-width: 992px) {
+            .frame { margin-left: 0; }
+        }
+
+        /* ===== 平板、手機 ===== */
+        @media (max-width: 991.98px) {
+            body { height: auto; }
+            .frame { width: 100%; }
+            .info { gap: 1rem; margin-top: 1.2rem; }
+            .counter .now { font-size: 2.6rem; }
+            .info-top { display: flex; align-items: flex-end; gap: 1.2rem; }
+            .controls { grid-template-columns: repeat(4, 1fr); }
+            .ctrl.wide { grid-column: auto; }
+            .strip {
+                display: flex;
+                overflow-x: auto;           /* 小圖改成橫向滑動 */
+                scroll-snap-type: x mandatory;
+                padding-bottom: 6px;
+            }
+            .thumb { flex: 0 0 26%; scroll-snap-align: start; }
+            .arrow { opacity: 1; width: 44px; height: 44px; margin-top: -22px; }
+        }
+        @media (max-width: 575.98px) {
+            .controls { grid-template-columns: 1fr 1fr; }
+            .ctrl .label-long { display: none; }
+            .brand small { display: none; }
+        }
+
+        /* 使用者設定「減少動態效果」 */
+        @media (prefers-reduced-motion: reduce) {
+            .frame-zoom { animation: none; }
+            .fx-mist, .fx-wipe, .fx-circle, .fx-rise { animation-name: simpleFade; }
+            .thumb img, .thumb::after { transition: none; }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- 環境光：目前照片的模糊版本 -->
+    <img class="ambient" src="https://picsum.photos/id/1018/600/450" alt="">
+    <div class="ambient-veil"></div>
+
+    <!-- ===== 頁首 ===== -->
+    <header class="container-xxl">
+        <div class="site-head">
+            <h1 class="brand">風景照片牆<small>十二個地方，一次看完</small></h1>
+            <button type="button" class="help-btn" data-bs-toggle="modal" data-bs-target="#keysModal">
+                <i class="bi bi-keyboard"></i> 快速鍵
+            </button>
+        </div>
+    </header>
+
+    <!-- ===== 舞台 ===== -->
+    <main class="container-xxl stage">
+        <div class="row g-4 h-100 align-items-stretch">
+
+            <!-- 大照片 -->
+            <div class="col-lg-9 d-flex align-items-center">
+                <figure class="frame m-0 w-100" id="frame">
+                    <div class="frame-zoom">
+                        <img class="photo" src="https://picsum.photos/id/1018/1600/1200" alt="封面風景照片">
+                        <img class="photo-next" src="https://picsum.photos/id/1018/1600/1200" alt="">
+                    </div>
+                    <div class="loading" aria-hidden="true">
+                        <div class="spinner-border text-light" role="status"></div>
+                    </div>
+                    <button type="button" class="arrow prev-btn" aria-label="上一張"><i class="bi bi-chevron-left"></i></button>
+                    <button type="button" class="arrow next-btn" aria-label="下一張"><i class="bi bi-chevron-right"></i></button>
+                    <div class="progress-line"><span id="progress"></span></div>
+                </figure>
+            </div>
+
+            <!-- 資訊欄 -->
+            <aside class="col-lg-3">
+                <div class="info">
+                    <div class="info-top">
+                        <div class="counter" aria-live="polite">
+                            <span class="now" id="now">封面</span><span class="total" id="total"></span>
+                        </div>
+                        <p class="credit m-0" id="credit"></p>
+                    </div>
+
+                    <div class="controls">
+                        <button type="button" class="ctrl wide play-btn" data-bs-toggle="tooltip" data-bs-title="空白鍵">
+                            <i class="bi bi-play-fill"></i><span>自動播放</span>
+                        </button>
+                        <button type="button" class="ctrl full-btn" data-bs-toggle="tooltip" data-bs-title="F 鍵">
+                            <i class="bi bi-arrows-fullscreen"></i><span>全螢幕</span>
+                        </button>
+                        <button type="button" class="ctrl share-btn" data-bs-toggle="tooltip" data-bs-title="複製這張照片的網址">
+                            <i class="bi bi-link-45deg"></i><span>複製<span class="label-long">連結</span></span>
+                        </button>
+                        <a class="ctrl open-btn" href="https://picsum.photos/id/1018/1600/1200" target="_blank" rel="noopener">
+                            <i class="bi bi-box-arrow-up-right"></i><span>大圖</span>
+                        </a>
+                        <button type="button" class="ctrl reset-btn">
+                            <i class="bi bi-house"></i><span>封面</span>
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+        </div>
+    </main>
+
+    <!-- ===== 小圖列（沿用原本 12 張 Picsum 照片） ===== -->
+    <section class="container-xxl strip-wrap" aria-label="選擇照片">
+        <div class="strip">
+            <button type="button" class="thumb" data-id="10" data-img="https://picsum.photos/id/10/1600/1200">
+                <img src="https://picsum.photos/id/10/600/450" alt="風景照片 1" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="11" data-img="https://picsum.photos/id/11/1600/1200">
+                <img src="https://picsum.photos/id/11/600/450" alt="風景照片 2" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="13" data-img="https://picsum.photos/id/13/1600/1200">
+                <img src="https://picsum.photos/id/13/600/450" alt="風景照片 3" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="14" data-img="https://picsum.photos/id/14/1600/1200">
+                <img src="https://picsum.photos/id/14/600/450" alt="風景照片 4" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="15" data-img="https://picsum.photos/id/15/1600/1200">
+                <img src="https://picsum.photos/id/15/600/450" alt="風景照片 5" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="16" data-img="https://picsum.photos/id/16/1600/1200">
+                <img src="https://picsum.photos/id/16/600/450" alt="風景照片 6" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="28" data-img="https://picsum.photos/id/28/1600/1200">
+                <img src="https://picsum.photos/id/28/600/450" alt="風景照片 7" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="29" data-img="https://picsum.photos/id/29/1600/1200">
+                <img src="https://picsum.photos/id/29/600/450" alt="風景照片 8" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="1015" data-img="https://picsum.photos/id/1015/1600/1200">
+                <img src="https://picsum.photos/id/1015/600/450" alt="風景照片 9" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="1016" data-img="https://picsum.photos/id/1016/1600/1200">
+                <img src="https://picsum.photos/id/1016/600/450" alt="風景照片 10" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="1036" data-img="https://picsum.photos/id/1036/1600/1200">
+                <img src="https://picsum.photos/id/1036/600/450" alt="風景照片 11" loading="lazy">
+            </button>
+            <button type="button" class="thumb" data-id="1039" data-img="https://picsum.photos/id/1039/1600/1200">
+                <img src="https://picsum.photos/id/1039/600/450" alt="風景照片 12" loading="lazy">
+            </button>
+        </div>
+    </section>
+
+    <!-- ===== 快速鍵說明 ===== -->
+    <div class="modal fade" id="keysModal" tabindex="-1" aria-labelledby="keysTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header border-0">
+                    <h2 class="modal-title fs-5" id="keysTitle">快速鍵</h2>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="關閉"></button>
+                </div>
+                <div class="modal-body pt-0">
+                    <dl class="keys m-0">
+                        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>上一張、下一張（手機可左右滑動照片）</dd>
+                        <dt><kbd>空白鍵</kbd></dt><dd>開始或暫停自動播放，每 6 秒換一張</dd>
+                        <dt><kbd>F</kbd></dt><dd>全螢幕觀看，再按一次離開</dd>
+                        <dt><kbd>Home</kbd></dt><dd>回到封面照片</dd>
+                    </dl>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 提示訊息 ===== -->
+    <div class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3">
+        <div class="toast align-items-center" id="toast" role="status" aria-live="polite" aria-atomic="true">
+            <div class="d-flex">
+                <div class="toast-body" id="toastText"></div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="關閉"></button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 互動功能 ===== -->
+    <script>
+        $(function () {
+
+            // ---------- 1. 取得元素 ----------
+            const $frame    = $('#frame');
+            const $photo    = $('.photo');
+            const $next     = $('.photo-next');
+            const $ambient  = $('.ambient');
+            const $thumbs   = $('.thumb');
+            const $now      = $('#now');
+            const $total    = $('#total');
+            const $credit   = $('#credit');
+            const $progress = $('#progress');
+            const $playBtn  = $('.play-btn');
+            const $openBtn  = $('.open-btn');
+
+            const COVER = { id: '1018', big: $photo.attr('src'), small: $ambient.attr('src') };
+            const INTERVAL = 6000;                                   // 自動播放間隔（毫秒）
+            const effects = ['fx-mist', 'fx-wipe', 'fx-circle', 'fx-rise'];
+            const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+            let nowIndex = -1;          // -1 代表封面
+            let nowImg = COVER.big;     // 目前要顯示（或正在下載）的網址
+            let effectIndex = 0;
+            let playing = false;
+            let hoverPause = false;     // 滑鼠停在照片上時暫停倒數
+            const infoCache = {};       // 作者資料快取，同一張不重複下載
+
+            $total.text('');
+
+            // Bootstrap 工具提示、提示訊息
+            // 只在有滑鼠的裝置顯示工具提示（手機點按後提示會卡在畫面上）
+            if (window.matchMedia('(hover: hover)').matches) {
+                $('[data-bs-toggle="tooltip"]').each(function () { new bootstrap.Tooltip(this); });
+            }
+            const toast = new bootstrap.Toast('#toast', { delay: 2200 });
+            function notify(text) {
+                $('#toastText').text(text);
+                toast.show();
+            }
+
+            // ---------- 2. 作者資訊（向 Picsum 查詢） ----------
+            function showCredit(id) {
+                const render = function (info) {
+                    if (!info) { $credit.html(''); return; }
+                    $credit.empty()
+                        .append($('<strong>').text(info.author))
+                        .append($('<span>').text('原圖 ' + info.width + ' × ' + info.height + ' 像素，'))
+                        .append($('<a target="_blank" rel="noopener">').attr('href', info.url).text('查看出處'));
+                };
+                if (infoCache[id] !== undefined) { render(infoCache[id]); return; }
+                $credit.html('');
+                $.getJSON('https://picsum.photos/id/' + id + '/info')
+                    .done(function (info) { infoCache[id] = info; })
+                    .fail(function () { infoCache[id] = null; })   // 查不到就不顯示，不影響看照片
+                    .always(function () {
+                        if (currentId() === id) render(infoCache[id]);
+                    });
+            }
+
+            function currentId() {
+                return nowIndex === -1 ? COVER.id : String($thumbs.eq(nowIndex).data('id'));
+            }
+
+            // ---------- 3. 換照片 ----------
+            function finishEffect() {
+                $photo.attr('src', $next.attr('src'));
+                $next.attr('class', 'photo-next');
+            }
+            $next.on('animationend', finishEffect);
+
+            function changeImg(bigImg, smallImg) {
+                if (nowImg === bigImg) return;
+                nowImg = bigImg;
+                $frame.addClass('is-loading');
+                pauseProgress();
+
+                const loader = new Image();
+                loader.onload = function () {
+                    if (nowImg !== bigImg) return;                    // 等待時又換了別張
+                    $frame.removeClass('is-loading');
+
+                    finishEffect();
+                    $next[0].offsetWidth;                             // 重新觸發動畫
+                    $next.attr('src', bigImg).addClass(effects[effectIndex]);
+                    effectIndex = (effectIndex + 1) % effects.length;
+
+                    // 環境光淡出淡入
+                    $ambient.css('opacity', 0.1);
+                    setTimeout(function () {
+                        $ambient.attr('src', smallImg).css('opacity', '');
+                    }, 400);
+
+                    preloadNeighbor();
+                    if (playing) restartProgress();
+                };
+                loader.onerror = function () {
+                    if (nowImg !== bigImg) return;
+                    $frame.removeClass('is-loading');
+                    nowImg = $photo.attr('src');                      // 還原，之後可以再點同一張重試
+                    notify('照片載入失敗，請檢查網路連線後再點一次。');
+                    if (playing) restartProgress();
+                };
+                loader.src = bigImg;
+            }
+
+            // 事先下載下一張，切換時更快
+            function preloadNeighbor() {
+                const i = (nowIndex + 1) % $thumbs.length;
+                (new Image()).src = $thumbs.eq(i).data('img');
+            }
+
+            // 顯示第 index 張（-1 為封面）
+            function showPhoto(index) {
+                if (index !== -1) {
+                    if (index >= $thumbs.length) index = 0;
+                    if (index < 0) index = $thumbs.length - 1;
+                }
+                nowIndex = index;
+
+                $thumbs.removeClass('active').removeAttr('aria-current');
+                if (index === -1) {
+                    changeImg(COVER.big, COVER.small);
+                    $now.text('封面');
+                    $total.text('');
+                    $openBtn.attr('href', COVER.big);
+                    history.replaceState(null, '', location.pathname + location.search);
+                } else {
+                    const $t = $thumbs.eq(index).addClass('active').attr('aria-current', 'true');
+                    changeImg($t.data('img'), $t.find('img').attr('src'));
+                    $now.text(String(index + 1).padStart(2, '0'));
+                    $total.text('/ ' + $thumbs.length);
+                    $openBtn.attr('href', $t.data('img'));
+                    history.replaceState(null, '', '#' + (index + 1));  // 網址記住這張，可分享
+
+                    // 小圖列：讓目前這張捲進畫面
+                    $t[0].scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest', inline: 'center' });
+                }
+                showCredit(currentId());
+            }
+
+            // ---------- 4. 自動播放＋進度條 ----------
+            let tween = null;                                       // 進度條的動畫物件
+
+            function restartProgress() {
+                pauseProgress();
+                if (!playing || hoverPause || document.hidden) return;
+                // 用 jQuery animate 推動一個 0 → 1 的數字，每一步更新進度條長度，結束時換下一張
+                tween = $({ p: 0 }).animate({ p: 1 }, {
+                    duration: INTERVAL,
+                    easing: 'linear',
+                    step: function (now) { $progress.css('transform', 'scaleX(' + now + ')'); },
+                    complete: function () { showPhoto(nowIndex + 1); }
+                });
+            }
+            function pauseProgress() {
+                if (tween) { tween.stop(); tween = null; }
+                $progress.css('transform', 'scaleX(0)');
+            }
+
+            function setPlaying(on) {
+                playing = on;
+                $playBtn.toggleClass('is-on', on)
+                    .find('i').attr('class', on ? 'bi bi-pause-fill' : 'bi bi-play-fill');
+                $playBtn.find('span').text(on ? '暫停播放' : '自動播放');
+                if (on) {
+                    if (nowIndex === -1) showPhoto(0); else restartProgress();
+                } else {
+                    pauseProgress();
+                }
+            }
+
+            $playBtn.on('click', function () { setPlaying(!playing); });
+
+            // 滑鼠停在照片上時暫停倒數，移開後重新計時
+            $frame.on('pointerenter', function (e) {
+                if (e.pointerType !== 'mouse') return;                  // 手機觸控不算停留
+                hoverPause = true;
+                if (playing) pauseProgress();
+            }).on('pointerleave', function (e) {
+                if (e.pointerType !== 'mouse') return;
+                hoverPause = false;
+                if (playing) restartProgress();
+            });
+
+            // 切到其他分頁時暫停，回來再繼續
+            $(document).on('visibilitychange', function () {
+                if (playing) restartProgress();
+            });
+
+            // ---------- 5. 其他操作 ----------
+            $thumbs.on('click', function () {
+                setPlaying(false);
+                showPhoto($thumbs.index(this));
+            });
+            $('.prev-btn').on('click', function () {
+                setPlaying(false);
+                showPhoto(nowIndex === -1 ? $thumbs.length - 1 : nowIndex - 1);
+            });
+            $('.next-btn').on('click', function () {
+                setPlaying(false);
+                showPhoto(nowIndex + 1);
+            });
+            $('.reset-btn').on('click', function () {
+                setPlaying(false);
+                showPhoto(-1);
+            });
+
+            // 全螢幕
+            function toggleFullscreen() {
+                if (document.fullscreenElement) {
+                    document.exitFullscreen();
+                } else if ($frame[0].requestFullscreen) {
+                    $frame[0].requestFullscreen().catch(function () {
+                        notify('這個瀏覽器不允許全螢幕。');
+                    });
+                }
+            }
+            $('.full-btn').on('click', toggleFullscreen);
+
+            // 複製目前照片的網址
+            $('.share-btn').on('click', function () {
+                const url = location.href;
+                if (navigator.clipboard && window.isSecureContext) {
+                    navigator.clipboard.writeText(url)
+                        .then(function () { notify('已複製連結，貼給朋友就會打開這張照片。'); })
+                        .catch(function () { notify('無法複製，請直接複製網址列：' + url); });
+                } else {
+                    notify('請直接複製網址列：' + url);   // 本機檔案或 http 網頁無法使用剪貼簿
+                }
+            });
+
+            // 鍵盤
+            $(document).on('keydown', function (e) {
+                if ($('.modal.show').length) return;                     // 說明視窗開著時不動作
+                const tag = e.target.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+                switch (e.key) {
+                    case 'ArrowLeft':  e.preventDefault(); $('.prev-btn').trigger('click'); break;
+                    case 'ArrowRight': e.preventDefault(); $('.next-btn').trigger('click'); break;
+                    case ' ':
+                        if (tag === 'BUTTON' || tag === 'A') return;         // 焦點在按鈕上時，空白鍵交給按鈕本身
+                        e.preventDefault(); setPlaying(!playing); break;
+                    case 'f': case 'F': toggleFullscreen(); break;
+                    case 'Home': e.preventDefault(); $('.reset-btn').trigger('click'); break;
+                }
+            });
+
+            // 手機左右滑動
+            let startX = null;
+            $frame.on('pointerdown', function (e) {
+                if ($(e.target).closest('.arrow').length) return;
+                startX = e.clientX;
+            });
+            $frame.on('pointerup pointercancel', function (e) {
+                if (startX === null) return;
+                const dx = e.clientX - startX;
+                startX = null;
+                if (Math.abs(dx) < 50) return;                          // 太短視為點擊
+                $(dx < 0 ? '.next-btn' : '.prev-btn').trigger('click');
+            });
+
+            // 小圖依序淡入（只在第一次載入）
+            if (!reduceMotion) {
+                $thumbs.css('opacity', 0).each(function (i) {
+                    $(this).delay(i * 60).animate({ opacity: 1 }, 500);
+                });
+            }
+
+            // ---------- 6. 開啟時：網址有 #編號 就直接顯示那張 ----------
+            const fromHash = parseInt(location.hash.slice(1), 10);
+            if (fromHash >= 1 && fromHash <= $thumbs.length) {
+                nowImg = null;                                           // 強制載入
+                showPhoto(fromHash - 1);
+            } else {
+                showCredit(COVER.id);
+            }
+        });
+    </script>
+
+</body>
+
+</html>
